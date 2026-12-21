@@ -272,4 +272,4 @@ if st.session_state.question:
             except ResourceExhausted:
                 st.warning("⚠️ API Rate Limit reached while rendering 3D. Please wait a minute and click 'Check Answer' again.")
             except Exception as e:
-                st.error(f"Visualization Error: {e}") how is my code
+                st.error("Visualization Error: {e}") 
