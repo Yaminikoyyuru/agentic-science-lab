@@ -1,138 +1,168 @@
+import json
+import re
 import streamlit as st
-import google.generativeai as genai
 import streamlit.components.v1 as components
-from google.api_core.exceptions import ResourceExhausted  # Imported to handle rate limits
+from google import genai
+from google.genai import types
+from google.genai.errors import APIError
 
-# Securely grab the API Key
+# 1. Secure API Key check
 if "GEMINI_API_KEY" in st.secrets:
-    GEMINI_API_KEY = st.secrets["GEMINI_API_KEY"]
+    api_key = st.secrets["GEMINI_API_KEY"]
 else:
-    st.error("Missing Gemini API Key. Please add it to your Streamlit Secrets Management dashboard.")
+    st.error("Missing GEMINI_API_KEY in Streamlit Secrets.")
     st.stop()
 
-# Configuration for the latest Frontier Models
-genai.configure(api_key=GEMINI_API_KEY)
+client = genai.Client(api_key=api_key)
+MODEL_NAME = "gemini-2.5-flash"  # Confirm availability in your project/region
 
 st.set_page_config(page_title="Agentic AI 3D Kids Lab", layout="centered")
-st.title("🤔 Curio3D AI ")
+st.title("🤔 Curio3D AI")
 st.write("An Interactive 3D Simulation Science Game Powered by AI Agents")
 
-# Initialize robust session states
-if 'question' not in st.session_state:
-    st.session_state.question = None
-    st.session_state.opt_a = ""
-    st.session_state.opt_b = ""
-    st.session_state.correct_answer = None
-if 'q_counter' not in st.session_state:
-    st.session_state.q_counter = 0
-if 'show_simulation' not in st.session_state:
-    st.session_state.show_simulation = False
+# 2. Session state defaults
+defaults = {
+    "question": None,
+    "opt_a": "",
+    "opt_b": "",
+    "correct_option": None,  # "Option A" or "Option B"
+    "active_topic": "",
+    "q_counter": 0,
+    "show_simulation": False,
+    "sim_html": None,
+}
+for k, v in defaults.items():
+    if k not in st.session_state:
+        st.session_state[k] = v
 
-# Premium Feature: Clean Slate. No dropdowns. Just open-ended typing!
-topic = st.text_input(
-    "Type ANY Science Topic you want to explore (e.g., Volcanoes, Solar System, Black Holes, Magnets):", 
-    placeholder="e.g., Space Travel, How Plants Breathe, Atoms..."
+
+def strip_code_fences(text: str) -> str:
+    cleaned = text.strip()
+    cleaned = re.sub(r"^```(?:html|json)?\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*```$", "", cleaned)
+    return cleaned.strip()
+
+
+topic_input = st.text_input(
+    "Type ANY Science Topic you want to explore (e.g., Volcanoes, Solar System, Black Holes, Magnets):",
+    placeholder="e.g., Space Travel, How Plants Breathe, Atoms...",
 )
 
+# 3. Generate Question (Structured JSON)
 if st.button("🚀 Ask a New Question"):
-    if not topic.strip():
+    clean_topic = topic_input.strip()
+    if not clean_topic:
         st.warning("Please type a topic first to let the AI Agent build your lab!")
     else:
         st.session_state.question = None
         st.session_state.opt_a = ""
         st.session_state.opt_b = ""
-        st.session_state.correct_answer = None
+        st.session_state.correct_option = None
+        st.session_state.sim_html = None
         st.session_state.show_simulation = False
-        st.session_state.q_counter += 1  
-        
-        # Enforcing clean text output for questions
-        model = genai.GenerativeModel(
-            'gemini-3.6-flash',
-            system_instruction="You are an expert K-12 science educator. Always output response exactly in the requested format."
-        )
-        
+        st.session_state.active_topic = clean_topic
+        st.session_state.q_counter += 1
+
         prompt = f"""
-        You are an advanced Agentic K-12 Science Educator AI. Create a highly engaging, conceptual science question suitable for a 10-year-old child (Grade 4-6 level) about the topic: '{topic}'.
-        
-        STRICT RULES FOR DYNAMIC GENERATION:
-        1. NO REPETITION & RANDOMISATION: Every time you are called, you must formulate a completely fresh, unique question. Do not repeat standard textbook questions. Look for a creative angle.
-        2. MANDATORY K-12 DOWN-SCALING: If the user types an advanced, complex college-level topic (like Quantum Mechanics, Advanced Calculus, Relativity, String Theory), you MUST automatically scale it down. Translate it into an everyday physical concept that a 10-year-old can easily understand and visualize (e.g., convert Quantum Mechanics into a basic question about how light/photons bounce or how basic atoms look).
-        3. FORMAT: Provide the question, exactly 2 options (one right, one wrong), and specify which option letter is correct.
-        
-        Format your response EXACTLY like this:
-        Question: [Your unique question in English]
-        Option A: [Option A text in English]
-        Option B: [Option B text in English]
-        Correct: [Option A or Option B]
+        Create a fresh, engaging conceptual science question for a 10-year-old (Grade 4-6) about: '{clean_topic}'.
+        Rules:
+        - Do not repeat cliché textbook questions.
+        - If the topic is advanced (quantum, relativity, calculus), translate it into everyday physical intuition.
+        - Provide exactly 2 options (Option A and Option B) and specify which one is correct.
         """
         try:
-            with st.spinner("🧠 AI Agent is dynamically brainstorming a fresh question..."):
-                response = model.generate_content(prompt)
-                lines = response.text.split('\n')
-                for line in lines:
-                    if line.startswith("Question:"): st.session_state.question = line.replace("Question:", "").strip()
-                    if line.startswith("Option A:"): st.session_state.opt_a = line.replace("Option A:", "").strip()
-                    if line.startswith("Option B:"): st.session_state.opt_b = line.replace("Option B:", "").strip()
-                    if line.startswith("Correct:"): st.session_state.correct_answer = line.replace("Correct:", "").strip()
-        except ResourceExhausted:
-            st.error("🛑 Gemini API Free Quota Exhausted. Please wait 1-2 minutes and try again!")
+            with st.spinner("🧠 AI Agent is brainstorming a fresh question..."):
+                response = client.models.generate_content(
+                    model=MODEL_NAME,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction="You are an expert K-12 science educator.",
+                        response_mime_type="application/json",
+                        response_schema={
+                            "type": "OBJECT",
+                            "properties": {
+                                "question": {"type": "STRING"},
+                                "option_a": {"type": "STRING"},
+                                "option_b": {"type": "STRING"},
+                                "correct_option": {
+                                    "type": "STRING",
+                                    "enum": ["Option A", "Option B"],
+                                },
+                            },
+                            "required": ["question", "option_a", "option_b", "correct_option"],
+                        },
+                    ),
+                )
+                data = json.loads(strip_code_fences(response.text))
+                st.session_state.question = data["question"]
+                st.session_state.opt_a = data["option_a"]
+                st.session_state.opt_b = data["option_b"]
+                st.session_state.correct_option = data["correct_option"]
+        except APIError as e:
+            if getattr(e, "code", None) == 429:
+                st.error("🛑 Gemini API quota/rate limit reached. Please wait a minute and try again.")
+            else:
+                st.error(f"Gemini API error: {e}")
         except Exception as e:
-            st.error(f"Sync Error. Details: {e}")
+            st.error(f"Could not parse question: {e}")
 
+# 4. Answer Check + Cached 3D Simulation
 if st.session_state.question:
+    st.caption(f"Topic locked: **{st.session_state.active_topic}**")
     st.subheader(st.session_state.question)
-    user_choice = st.radio("Think carefully and select an option:", 
-                           [st.session_state.opt_a, st.session_state.opt_b], 
-                           key=f"radio_q_{st.session_state.q_counter}")
-    
-    if st.button("✔️ Check Answer & Watch 3D Animation") or st.session_state.show_simulation:
+
+    user_choice = st.radio(
+        "Think carefully and select an option:",
+        [st.session_state.opt_a, st.session_state.opt_b],
+        key=f"radio_q_{st.session_state.q_counter}",
+    )
+
+    if st.button("✔️ Check Answer & Watch 3D Animation"):
         st.session_state.show_simulation = True
-        is_correct = "correct" if (("Option A" in st.session_state.correct_answer and user_choice == st.session_state.opt_a) or ("Option B" in st.session_state.correct_answer and user_choice == st.session_state.opt_b)) else "incorrect"
-        
-        if is_correct == "correct":
+        st.session_state.sim_html = None  # Force fresh render for this button click
+
+    if st.session_state.show_simulation:
+        expected_text = (
+            st.session_state.opt_a
+            if st.session_state.correct_option == "Option A"
+            else st.session_state.opt_b
+        )
+        if user_choice == expected_text:
             st.success("🎉 Brilliant! That is the correct answer.")
         else:
-            st.error("❌ Oops! Incorrect answer. But explore the 3D physics simulation below to learn why!")
-            
-        # Enforcing raw code output via system_instruction to guarantee no markdown backticks
-        model = genai.GenerativeModel(
-            'gemini-3.6-flash',
-            system_instruction="You are a raw code generator. Never wrap your responses in markdown code blocks like ```html. Output only the pure HTML/JavaScript code text."
-        )
-        
-        with st.spinner("🎬 AI Agent is autonomously rendering your clean 3D simulation... Please wait!"):
+            st.error("❌ Oops! Incorrect answer. Explore the 3D simulation below to see the intuition.")
+
+        if st.session_state.sim_html is None:
             animation_prompt = f"""
-            Generate a single, complete HTML page that imports Three.js (via https://cloudflare.com) and OrbitControls (via https://jsdelivr.net) to render a fully functional, visible, and interactive 3D physics simulation.
-            Topic: '{topic}', Student Choice: '{user_choice}'.
-            
-            STRICT TECHNICAL & VISUAL REQUIREMENTS (To prevent blank screens):
-            1. GUARANTEED VISIBILITY: Set a clear, dark background color for the renderer (e.g., `renderer.setClearColor(0x1a1a2e, 1);`) so objects are sharply visible.
-            2. LIGHTING & COLOR: Add BOTH a strong `AmbientLight(0xffffff, 0.8)` and a `DirectionalLight(0xffffff, 1.0)` positioned at (5, 10, 7) so all 3D meshes are perfectly lit and colorful.
-            3. CAMERA POSITIONING: Position the camera close enough to see the action perfectly (e.g., `camera.position.set(0, 5, 10);`) and ensure `camera.lookAt(0,0,0)` or `controls.update()` is called properly.
-            4. K-12 SIMPLICITY: Use bright, vibrant, cartoonish colors for materials (MeshStandardMaterial or MeshPhongMaterial). For complex topics, just bounce, scale or rotate shiny spheres/cubes.
-            5. NO TEXT OVERLAYS: Do NOT write any HTML headers, paragraphs, or explanations outside the canvas. Only the raw 3D canvas and absolute-positioned functional buttons are allowed at the bottom.
-            6. INTERACTION: Setup clear HTML control buttons (e.g., "Animate", "Reset") absolute positioned at the bottom, and add explicit JS event listeners to mutate object parameters (position, speed, or rotation) instantly.
-            
-            Return ONLY valid, raw HTML/JavaScript code. No markdown, no triple backticks. Just raw HTML code.
+            Return ONLY raw HTML (no markdown fences) for a self-contained Three.js 3D science visualization.
+            Topic: '{st.session_state.active_topic}'
+            Student Choice: '{user_choice}'
+
+            Requirements:
+            - Use ES module importmap pointing 'three' and 'three/addons/' to https://esm.sh/three@0.169.0
+            - Dark background (0x1a1a2e), AmbientLight, DirectionalLight, OrbitControls, camera.position.set(0, 4, 9)
+            - Bright cartoon-style meshes that animate smoothly
+            - No headers/paragraphs outside the canvas; only 2 bottom buttons ("Toggle Spin", "Reset")
             """
             try:
-                html_code = model.generate_content(animation_prompt).text
-                
-                # Robust string cleaning to strip any accidental markdown blocks safely (Bug Fixed)
-                html_code = html_code.strip()
-                if html_code.startswith("```html"):
-                    html_code = html_code.replace("```html", "", 1)
-                elif html_code.startswith("```"):
-                    html_code = html_code.replace("```", "", 1)
-                    
-                if html_code.endswith("```"):
-                    html_code = html_code.rsplit("```", 1)[0]
-                    
-                html_code = html_code.strip()
-                    
-                # Rendering the cleaned HTML component with a fixed safe height
-                components.html(html_code, height=500)
-            except ResourceExhausted:
-                st.warning("⚠️ API Rate Limit reached while rendering 3D. Please wait a minute and click 'Check Answer' again.")
+                with st.spinner("🎬 AI Agent is rendering your 3D simulation..."):
+                    sim_resp = client.models.generate_content(
+                        model=MODEL_NAME,
+                        contents=animation_prompt,
+                        config=types.GenerateContentConfig(
+                            system_instruction="Output ONLY valid raw HTML. Never use ```markdown fences.",
+                            temperature=0.4,
+                        ),
+                    )
+                    st.session_state.sim_html = strip_code_fences(sim_resp.text)
+            except APIError as e:
+                if getattr(e, "code", None) == 429:
+                    st.warning("⚠️ Rate limit reached while rendering 3D. Try again in a moment.")
+                else:
+                    st.error(f"3D generation API error: {e}")
             except Exception as e:
-                st.error(f"Visualization Error: {e}")
+                st.error(f"Visualization error: {e}")
+
+        if st.session_state.sim_html:
+            components.html(st.session_state.sim_html, height=500)
+                
