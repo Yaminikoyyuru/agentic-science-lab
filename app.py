@@ -4,10 +4,17 @@ import google.generativeai as genai
 import streamlit.components.v1 as components
 from google.api_core.exceptions import ResourceExhausted
 
-MODEL_NAME = "gemini-3.5-flash-lite "  # మీ account లో అందుబాటులో ఉన్న exact model ID కి మార్చుకోవచ్చు
 
+def normalize_model_name(raw_name: str, default: str = "gemini-3.5-flash-lite") -> str:
+    name = (raw_name or "").strip().strip('"').strip("'")
+    if name.startswith("models/"):
+        name = name.split("/", 1)[1]
+    return name or default
+
+
+# Securely grab the API Key
 if "GEMINI_API_KEY" in st.secrets:
-    GEMINI_API_KEY = st.secrets["GEMINI_API_KEY"]
+    GEMINI_API_KEY = str(st.secrets["GEMINI_API_KEY"]).strip()
 else:
     st.error("Missing Gemini API Key. Please add it to your Streamlit Secrets Management dashboard.")
     st.stop()
@@ -17,6 +24,16 @@ genai.configure(api_key=GEMINI_API_KEY)
 st.set_page_config(page_title="Agentic AI 3D Kids Lab", layout="centered")
 st.title("🤔 Curio3D AI")
 st.write("An Interactive 3D Simulation Science Game Powered by AI Agents")
+
+default_model = normalize_model_name(
+    st.secrets.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+)
+
+with st.sidebar:
+    st.subheader("Model Settings")
+    model_input = st.text_input("Gemini Model ID", value=default_model)
+    MODEL_NAME = normalize_model_name(model_input, default_model)
+    st.caption(f"Active model: `{MODEL_NAME}`")
 
 # Session state defaults
 defaults = {
@@ -36,7 +53,7 @@ for k, v in defaults.items():
 
 
 def strip_code_fences(text: str, lang: str = "") -> str:
-    cleaned = text.strip()
+    cleaned = (text or "").strip()
     prefix = f"```{lang}"
     if cleaned.startswith(prefix):
         cleaned = cleaned[len(prefix):]
@@ -55,13 +72,11 @@ def parse_question_json(raw_text: str) -> dict:
         cleaned = cleaned[start:end + 1]
     data = json.loads(cleaned)
     correct = str(data.get("correct", "")).strip().upper()
-    if correct not in ("A", "B", "OPTION A", "OPTION B"):
-        correct = "A"
     return {
         "question": str(data["question"]).strip(),
         "option_a": str(data["option_a"]).strip(),
         "option_b": str(data["option_b"]).strip(),
-        "correct": "Option A" if "A" in correct else "Option B",
+        "correct": "Option B" if "B" in correct and "A" not in correct else "Option A",
     }
 
 
@@ -99,8 +114,8 @@ if ask_clicked:
         )
 
         prompt = f"""
-Create a fresh, engaging Grade 4-6 science question about '{topic}'.
-If '{topic}' is advanced (like Quantum Mechanics, Relativity, Calculus), down-scale it to a visual everyday concept.
+Create a fresh, engaging Grade 4-6 science question about '{topic.strip()}'.
+If '{topic.strip()}' is advanced (like Quantum Mechanics, Relativity, Calculus), down-scale it to a visual everyday concept.
 Do not repeat textbook clichés.
 
 Return ONLY this JSON structure:
