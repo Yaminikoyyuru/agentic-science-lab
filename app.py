@@ -4,7 +4,7 @@ import google.generativeai as genai
 import streamlit.components.v1 as components
 from google.api_core.exceptions import ResourceExhausted
 
-MODEL_NAME = "gemini-3.5-flash lite "  # మీ account లో అందుబాటులో ఉన్న exact model ID కి మార్చుకోవచ్చు
+MODEL_NAME = "gemini-3.5-flash-lite "  # మీ account లో అందుబాటులో ఉన్న exact model ID కి మార్చుకోవచ్చు
 
 if "GEMINI_API_KEY" in st.secrets:
     GEMINI_API_KEY = st.secrets["GEMINI_API_KEY"]
